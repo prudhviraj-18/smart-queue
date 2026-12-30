@@ -54,6 +54,40 @@ app.post('/login', async (req, res) => {
     res.status(500).send('Login failed');
   }
 });
+function auth(req, res, next) {
+  try {
+    const token = (req.headers.authorization || '').split(' ')[1];
+    req.user = jwt.verify(token, process.env.JWT_SECRET);
+    next();
+  } catch {
+    res.status(401).send('Please login');
+  }
+}
 
+app.post('/tokens', auth, async (req, res) => {
+  const serviceId = Number((req.body || {}).service_id);
+  if (!Number.isInteger(serviceId)) return res.status(400).send('service_id required');
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock($1)', [serviceId]);
+    const result = await client.query(
+      `INSERT INTO tokens (user_id, service_id, token_number)
+       SELECT $1::int, $2::int, COALESCE(MAX(token_number), 0) + 1
+       FROM tokens WHERE service_id = $2::int AND token_date = CURRENT_DATE
+       RETURNING *`,
+      [req.user.id, serviceId]
+    );
+    await client.query('COMMIT');
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    if (client) await client.query('ROLLBACK');
+    console.error(err.message);
+    res.status(500).send('Booking failed');
+  } finally {
+    if (client) client.release();
+  }
+});
 
 app.listen(5000, () => console.log('http://localhost:5000'));
