@@ -1,4 +1,5 @@
 require('dotenv').config();
+const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const express = require('express');
 const { Pool } = require('pg');
@@ -37,5 +38,22 @@ app.post('/signup', async (req, res) => {
     res.status(500).send('Signup failed');
   }
 });
+app.post('/login', async (req, res) => {
+  const { email, password } = req.body || {};
+  if (!email || !password) return res.status(400).send('Email and password required');
+  try {
+    const result = await pool.query('SELECT * FROM users WHERE email = $1', [email.toLowerCase()]);
+    const user = result.rows[0];
+    const ok = user && await bcrypt.compare(password, user.password_hash);
+    if (!ok) return res.status(401).send('Wrong email or password');
+
+    const token = jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '1d' });
+    res.json({ token });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Login failed');
+  }
+});
+
 
 app.listen(5000, () => console.log('http://localhost:5000'));
