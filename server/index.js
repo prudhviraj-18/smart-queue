@@ -89,5 +89,39 @@ app.post('/tokens', auth, async (req, res) => {
     if (client) client.release();
   }
 });
+app.get('/tokens/:id/status', auth, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).send('Invalid token id');
+  try {
+    const mine = await pool.query(
+      `SELECT t.*, s.avg_minutes FROM tokens t
+       JOIN services s ON s.id = t.service_id
+       WHERE t.id = $1 AND t.user_id = $2 AND t.token_date = CURRENT_DATE`,
+      [id, req.user.id]
+    );
+    const t = mine.rows[0];
+    if (!t) return res.status(404).send('Token not found');
 
+    let ahead = 0;
+    if (t.status === 'waiting') {
+      const count = await pool.query(
+        `SELECT COUNT(*)::int AS ahead FROM tokens
+         WHERE service_id = $1 AND token_date = CURRENT_DATE AND id <> $2
+         AND (status = 'serving' OR (status = 'waiting' AND
+             (is_emergency > $3 OR (is_emergency = $3 AND token_number < $4))))`,
+        [t.service_id, t.id, t.is_emergency, t.token_number]
+      );
+      ahead = count.rows[0].ahead;
+    }
+    res.json({
+      token_number: t.token_number,
+      status: t.status,
+      people_ahead: ahead,
+      estimated_minutes: ahead * t.avg_minutes
+    });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Status failed');
+  }
+});
 app.listen(5000, () => console.log('http://localhost:5000'));
